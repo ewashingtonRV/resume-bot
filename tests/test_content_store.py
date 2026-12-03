@@ -4,15 +4,7 @@ import pytest
 
 from src import chat, content_store
 
-
-@pytest.fixture(autouse=True)
-def clear_caches():
-    content_store.load_content.cache_clear()
-    chat.get_system_prompt.cache_clear()
-    yield
-    content_store.load_content.cache_clear()
-    chat.get_system_prompt.cache_clear()
-
+# Cache clearing and the local fixture tree are handled in tests/conftest.py.
 
 def _fake_s3(objects: dict[str, str]):
     """Minimal boto3 S3 client stub: list_objects_v2 paginator + get_object."""
@@ -76,5 +68,6 @@ def test_local_fallback_when_no_bucket(monkeypatch):
     with patch("src.content_store.boto3.client") as client:
         docs = content_store.load_content()
     client.assert_not_called()
-    assert "soul.md" in docs
-    assert any(k.startswith("vault/projects/") for k in docs)
+    assert docs["soul.md"].startswith("# Remy (test persona)")
+    assert content_store.get_resume().startswith("# Test Resume")
+    assert "vault/projects/raas.md" in docs
