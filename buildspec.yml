@@ -1,0 +1,28 @@
+# AWS CodeBuild: build the Streamlit image and push it to ECR.
+#
+# Project environment variables (set in the CodeBuild console):
+#   AWS_ACCOUNT_ID   12-digit account id
+#   IMAGE_REPO_NAME  ECR repository name, e.g. resume-bot
+# AWS_DEFAULT_REGION is provided by CodeBuild automatically.
+# The project must have "Privileged" enabled (needed to run docker build).
+version: 0.2
+
+env:
+  variables:
+    IMAGE_TAG: latest
+
+phases:
+  pre_build:
+    commands:
+      - REPO_URI=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$IMAGE_REPO_NAME
+      - COMMIT_TAG=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c 1-7)
+      - echo Logging in to ECR at $REPO_URI
+      - aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com
+  build:
+    commands:
+      - docker build -t $REPO_URI:$IMAGE_TAG -t $REPO_URI:$COMMIT_TAG .
+  post_build:
+    commands:
+      - docker push $REPO_URI:$IMAGE_TAG
+      - docker push $REPO_URI:$COMMIT_TAG
+      - echo Pushed $REPO_URI:$COMMIT_TAG

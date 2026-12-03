@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src import chat
+from src import chat, content_store
 from src.chat import (
     FALLBACK_MESSAGE,
     build_system_prompt,
@@ -17,7 +17,7 @@ from src.chat import (
 
 def test_includes_soul_persona():
     prompt = build_system_prompt()
-    soul_text = chat.SOUL_PATH.read_text(encoding="utf-8")
+    soul_text = content_store.LOCAL_PATHS["soul.md"].read_text(encoding="utf-8")
     assert soul_text in prompt
     # Persona loads first
     assert prompt.startswith(soul_text.split("\n")[0])
@@ -33,7 +33,7 @@ def test_index_first_then_project_pages():
 def test_includes_known_project_page():
     prompt = build_system_prompt()
     assert "===== vault/projects/raas.md =====" in prompt
-    raas_content = (chat.VAULT_DIR / "projects" / "raas.md").read_text(encoding="utf-8")
+    raas_content = (content_store.LOCAL_VAULT_DIR / "projects" / "raas.md").read_text(encoding="utf-8")
     assert raas_content in prompt
 
 
@@ -46,10 +46,10 @@ def test_includes_all_wiki_directories():
 # --- Guardrail: sources/ and log.md must never reach the model ---
 
 def test_excludes_sources_and_log_from_file_list():
-    for path in list_vault_files():
-        rel_parts = path.relative_to(chat.VAULT_DIR).parts
-        assert "sources" not in rel_parts[:-1]
-        assert path.name != "log.md"
+    for key in list_vault_files():
+        parts = key.split("/")
+        assert "sources" not in parts[:-1]
+        assert parts[-1] != "log.md"
 
 
 def test_excludes_sources_and_log_from_prompt():
