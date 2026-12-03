@@ -2,10 +2,9 @@ import streamlit as st
 import logging
 import time
 import re
-from src.utils import MarkdownReader
-import os
 
-from src.chat import respond
+from src.chat import get_system_prompt, respond
+from src.content_store import get_resume
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -55,11 +54,23 @@ def display_chat_history():
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
 
+@st.cache_resource(show_spinner="Loading Remy's knowledge base...")
+def load_knowledge_base() -> str:
+    """Load persona + vault (from S3 when CONTENT_BUCKET is set) once per process."""
+    return get_system_prompt()
+
+
 def main():
     st.title("Eric's Resume Bot")
-    # Read resume markdown
-    mdr = MarkdownReader()
-    resume_text = mdr.read_markdown_files(os.path.join(os.path.dirname(__file__), '..', 'data', 'resume.md'))
+
+    try:
+        load_knowledge_base()
+    except Exception as e:
+        logging.error(f"Knowledge base failed to load: {e}")
+        st.error("Remy couldn't load his knowledge base. Please try again shortly.")
+        st.stop()
+
+    resume_text = get_resume()
 
     # Display resume and bot introduction
     st.markdown("""Hi I'm Remy, Eric's resume bot! I am designed to answer questions about the RVOH bullets on Eric's resume.
@@ -70,14 +81,15 @@ Here are some sample questions you can ask me:
 * What are Eric's code contributions to the AI Agent projects in the last 30 days?
 """)
 
-    # Add download button for resume
-    st.download_button(
-        label="📄 Download Eric's Resume",
-        data=resume_text,
-        file_name="Eric_Washington_Resume.md",
-        mime="text/markdown",
-        help="Click to download Eric's resume as a Markdown file"
-    )
+    # Add download button for resume (skipped if resume.md wasn't published)
+    if resume_text:
+        st.download_button(
+            label="📄 Download Eric's Resume",
+            data=resume_text,
+            file_name="Eric_Washington_Resume.md",
+            mime="text/markdown",
+            help="Click to download Eric's resume as a Markdown file"
+        )
     # Initialize session state
     initialize_session_state()
 

@@ -9,19 +9,16 @@ import json
 import logging
 import os
 from functools import lru_cache
-from pathlib import Path
 
 from anthropic import Anthropic
 
+from src.content_store import get_soul, get_vault_pages, reload_content
 from src.stats_provider import CachedGitHubStats
-
-REPO_ROOT = Path(__file__).parent.parent
-VAULT_DIR = REPO_ROOT / "vault"
-SOUL_PATH = REPO_ROOT / ".claude" / "soul.md"
 
 # Order in which vault directories are appended after index.md and the
 # top-level eric-washington.md page.
 VAULT_DIR_ORDER = ["projects", "skills", "tools", "outcomes", "qa"]
+VAULT_TOP_PAGES = ["vault/index.md", "vault/eric-washington.md"]
 
 # Never sent to the model: immutable raw sources and the append-only log.
 EXCLUDED_DIRS = {"sources"}
@@ -37,31 +34,28 @@ FALLBACK_MESSAGE = (
 )
 
 
-def _read(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
+def _is_allowed(key: str) -> bool:
+    """Guardrail: vault/sources/ and vault/log.md never reach the model."""
+    parts = key.split("/")
+    return parts[-1] not in EXCLUDED_FILES and EXCLUDED_DIRS.isdisjoint(parts[1:-1])
 
 
-def _vault_page(path: Path) -> str:
-    """Format one vault page with a header identifying its vault path."""
-    rel = path.relative_to(REPO_ROOT)
-    return f"===== {rel} =====\n{_read(path)}"
+def list_vault_files() -> list[str]:
+    """Return the vault page keys included in the prompt, in prompt order.
 
-
-def list_vault_files() -> list[Path]:
-    """Return the vault pages included in the prompt, in prompt order.
-
-    Excludes vault/sources/ (immutable raw sources) and vault/log.md by
-    construction — these must never be sent to the model.
+    Keys look like 'vault/projects/raas.md' whether the content came from
+    S3 or local disk. Only top-level pages and flat files directly inside
+    VAULT_DIR_ORDER directories are included (no nested subfolders).
     """
-    files = [VAULT_DIR / "index.md", VAULT_DIR / "eric-washington.md"]
+    pages = get_vault_pages()
+    keys = [k for k in VAULT_TOP_PAGES if k in pages]
     for dir_name in VAULT_DIR_ORDER:
-        files.extend(sorted((VAULT_DIR / dir_name).glob("*.md")))
-    return [
-        f for f in files
-        if f.is_file()
-        and f.name not in EXCLUDED_FILES
-        and EXCLUDED_DIRS.isdisjoint(f.relative_to(VAULT_DIR).parts[:-1])
-    ]
+        dir_prefix = f"vault/{dir_name}/"
+        keys.extend(sorted(
+            k for k in pages
+            if k.startswith(dir_prefix) and "/" not in k[len(dir_prefix):]
+        ))
+    return [k for k in keys if _is_allowed(k)]
 
 
 def build_system_prompt() -> str:
@@ -71,13 +65,14 @@ def build_system_prompt() -> str:
     prefix and provider-side prompt caching applies. Swappable: replace this
     function to move from full-context stuffing to retrieval later.
     """
-    sections = [_read(SOUL_PATH)]
+    pages = get_vault_pages()
+    sections = [get_soul()]
     sections.append(
         "\n---\n\nBelow is Eric Washington's full knowledge base (the vault wiki). "
         "Each page is preceded by a header with its vault path so you can "
         "attribute facts to pages."
     )
-    sections.extend(_vault_page(path) for path in list_vault_files())
+    sections.extend(f"===== {key} =====\n{pages[key]}" for key in list_vault_files())
     return "\n\n".join(sections)
 
 
@@ -88,7 +83,8 @@ def get_system_prompt() -> str:
 
 
 def rebuild_system_prompt() -> str:
-    """Rebuild the cached system prompt (e.g. after vault edits)."""
+    """Re-read content (S3 or disk) and rebuild the cached system prompt."""
+    reload_content()
     get_system_prompt.cache_clear()
     return get_system_prompt()
 

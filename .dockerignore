@@ -2,14 +2,18 @@
 .env
 .env.*
 
-# Not needed at runtime. NOTE: vault/ and .claude/soul.md must NOT be listed
-# here — src/chat.py reads both at startup.
+# Content is loaded from S3 at startup (src/content_store.py), so the vault,
+# persona and resume are deliberately NOT baked into the image.
+vault/
+data/
+.claude/
+
+# Not needed at runtime.
 .git/
 __pycache__/
 *.pyc
 venv/
 .venv/
-data/
 evals/
 tests/
 scripts/
