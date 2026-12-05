@@ -9,9 +9,14 @@ on:
 permissions:
   contents: read
 
+env:
+  AWS_REGION: us-east-2
+  ECR_REPOSITORY: resume-bot
+
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancel superseded PR runs, but never interrupt an image push on main.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -36,3 +41,39 @@ jobs:
       # secrets or AWS credentials are needed here.
       - name: Run tests
         run: uv run pytest tests/ -v
+
+  build-and-push:
+    name: Build and push image to ECR
+    needs: test
+    # Only after tests pass on a push/merge to main — never on PRs.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest  # x86_64, matching ECS Express Mode's default
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      # Access key of the push-only IAM user `resume-bot`, stored as GitHub
+      # repository secrets (Settings -> Secrets and variables -> Actions).
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          IMAGE="$REGISTRY/$ECR_REPOSITORY"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          docker build -t "$IMAGE:latest" -t "$IMAGE:$SHORT_SHA" .
+          docker push "$IMAGE:$SHORT_SHA"
+          docker push "$IMAGE:latest"
+          echo "Pushed $IMAGE:$SHORT_SHA" >> "$GITHUB_STEP_SUMMARY"
