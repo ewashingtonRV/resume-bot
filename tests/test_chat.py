@@ -149,6 +149,33 @@ def test_api_failure_returns_graceful_message(mock_anthropic):
     assert answer == FALLBACK_MESSAGE
 
 
+def test_api_failure_logs_masked_key_diagnostics(mock_anthropic, monkeypatch, caplog):
+    """The failure log names the key's length and last four chars, never the key."""
+    wrapped = '{"ANTHROPIC_API_KEY":"sk-ant-secret-value-7890"}'
+    monkeypatch.setenv("ANTHROPIC_API_KEY", wrapped)
+    mock_anthropic.messages.create.side_effect = RuntimeError("401 Invalid bearer token")
+
+    with caplog.at_level("ERROR"):
+        answer = respond([{"role": "user", "content": "hi"}])
+
+    assert answer == FALLBACK_MESSAGE
+    log = caplog.text
+    assert f"len={len(wrapped)}" in log
+    assert 'ends=...90"}' in log
+    assert "looks-like-json" in log
+    assert "sk-ant-secret-value" not in log
+
+
+def test_api_failure_logs_unset_key(mock_anthropic, monkeypatch, caplog):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    mock_anthropic.messages.create.side_effect = RuntimeError("no key")
+
+    with caplog.at_level("ERROR"):
+        respond([{"role": "user", "content": "hi"}])
+
+    assert "key=unset" in caplog.text
+
+
 def test_tool_failure_reported_to_model(mock_anthropic, mock_github):
     tool_use = _tool_use_block("toolu_3", "github_user_stats", {})
     mock_anthropic.messages.create.side_effect = [
