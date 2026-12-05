@@ -17,8 +17,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && pip install uv
 
-COPY requirements.txt .
-RUN uv pip install --system --no-cache -r requirements.txt
+# Install the exact versions pinned in uv.lock — the same ones used locally
+# and in CI — rather than whatever is newest on PyPI at build time.
+COPY pyproject.toml uv.lock ./
+RUN uv export --frozen --no-dev --no-emit-project --format requirements-txt -o /tmp/requirements.lock \
+    && uv pip install --system --no-cache -r /tmp/requirements.lock
 
 COPY apps/ apps/
 COPY src/ src/

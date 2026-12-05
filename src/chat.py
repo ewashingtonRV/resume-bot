@@ -90,7 +90,7 @@ def rebuild_system_prompt() -> str:
 
 
 GITHUB_CATEGORIES = [
-    "automango", "raas", "medical taxonomy",
+    "automango", "raas", "medical taxonomy", "end-of-section-links",
     "recommendation models", "smart links", "article tagging",
 ]
 
@@ -130,7 +130,10 @@ TOOL_DEFINITIONS = [
             "coding activity on a specific project. Stats come from a "
             "periodically refreshed snapshot; the result includes an "
             "as_of_date. Always tell the user the lookback period and the "
-            "as-of date the stats cover."
+            "as-of date the stats cover. A repo_name containing a slash "
+            "(e.g. automango/services/rfi-assistant) is a view into one "
+            "folder of that monorepo; its numbers are a subset of the "
+            "parent repo's row, not additional activity."
         ),
         "input_schema": {
             "type": "object",
@@ -182,6 +185,21 @@ def _extract_text(response) -> str:
     ).strip()
 
 
+def _describe_key(key: str | None) -> str:
+    """Masked summary of the API key for auth-failure logs (never the key itself)."""
+    if not key:
+        return "unset"
+    flags = []
+    if key != key.strip():
+        flags.append("has-surrounding-whitespace")
+    if key[0] in "\"'" or key[-1] in "\"'":
+        flags.append("has-quotes")
+    if key.lstrip().startswith("{"):
+        flags.append("looks-like-json")
+    summary = f"len={len(key)} ends=...{key[-4:]}"
+    return summary + (" " + ",".join(flags) if flags else "")
+
+
 def respond(messages: list[dict], api_key: str | None = None) -> str:
     """Answer the conversation with one model call plus an optional tool loop.
 
@@ -190,8 +208,9 @@ def respond(messages: list[dict], api_key: str | None = None) -> str:
         api_key: runtime Anthropic key; falls back to ANTHROPIC_API_KEY env var.
     """
     model = os.getenv("ANTHROPIC_MODEL", DEFAULT_MODEL)
+    resolved_key = api_key or os.getenv("ANTHROPIC_API_KEY")
     try:
-        client = Anthropic(api_key=api_key or os.getenv("ANTHROPIC_API_KEY"))
+        client = Anthropic(api_key=resolved_key)
         # Static system prompt with a cache breakpoint so Anthropic's prompt
         # caching serves the persona + vault prefix at ~0.1x cost.
         system = [{
@@ -236,5 +255,7 @@ def respond(messages: list[dict], api_key: str | None = None) -> str:
 
         return FALLBACK_MESSAGE
     except Exception as e:
-        logging.error(f"Anthropic call failed: {e}")
+        logging.error(
+            f"Anthropic call failed: {e} (model={model}, key={_describe_key(resolved_key)})"
+        )
         return FALLBACK_MESSAGE
