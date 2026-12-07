@@ -9,7 +9,9 @@ from src.chat import (
     FALLBACK_MESSAGE,
     build_system_prompt,
     list_vault_files,
+    prompt_page_text,
     respond,
+    strip_wiki_links,
 )
 
 
@@ -209,3 +211,100 @@ def test_tool_loop_cap_forces_text_answer(mock_anthropic, mock_github):
     # The final call forbids tools so the model must answer in text
     final_kwargs = mock_anthropic.messages.create.call_args_list[-1].kwargs
     assert final_kwargs["tool_choice"] == {"type": "none"}
+
+
+# --- Wiki-link syntax never reaches the user ---
+
+PAGES = {
+    "vault/projects/raas.md": "---\ntype: project\n---\n\n# Relevancy as a Service (RaaS)\n\nbody",
+    "vault/projects/fde-leadership.md": "# Leading the AutoMango Forward Deployed Engineering Team\n\nbody",
+    "vault/outcomes/sdapi-lift.md": "# S-DAPI on Healthline: skin model +36% CTR\n\nbody",
+}
+
+
+@pytest.fixture
+def page_titles():
+    chat._page_titles.cache_clear()
+    with patch("src.chat.get_vault_pages", return_value=PAGES):
+        yield
+    chat._page_titles.cache_clear()
+
+
+def test_strip_keeps_alias_text(page_titles):
+    text, n = strip_wiki_links("the [[projects/automango|AutoMango]] initiative")
+    assert (text, n) == ("the AutoMango initiative", 1)
+
+
+def test_strip_drops_parenthetical_citations(page_titles):
+    text, n = strip_wiki_links(
+        "+36% CTR / +50% RPV ([[outcomes/sdapi-lift]]). Built on RaaS ( [[projects/raas|RaaS]] )."
+    )
+    assert text == "+36% CTR / +50% RPV. Built on RaaS."
+    assert n == 2
+
+
+def test_strip_renders_bare_links_as_short_titles(page_titles):
+    text, _ = strip_wiki_links("In [[projects/raas]], Vespa is the retrieval layer.")
+    assert text == "In Relevancy as a Service (RaaS), Vespa is the retrieval layer."
+
+
+def test_strip_avoids_doubling_a_parenthetical_the_model_added(page_titles):
+    text, _ = strip_wiki_links("inside [[projects/raas]] (RaaS), the retrieval layer")
+    assert text == "inside Relevancy as a Service (RaaS), the retrieval layer"
+
+
+def test_strip_falls_back_to_slug_words_for_long_or_unknown_titles(page_titles):
+    text, n = strip_wiki_links("See [[projects/fde-leadership]] and [[tools/aws-ecs]].")
+    assert text == "See fde leadership and aws ecs."
+    assert n == 2
+
+
+def test_strip_leaves_clean_text_untouched(page_titles):
+    assert strip_wiki_links("No links here [not a link] (either).") == (
+        "No links here [not a link] (either).", 0
+    )
+
+
+def test_respond_strips_links_and_counts_them(mock_anthropic, page_titles):
+    mock_anthropic.messages.create.return_value = _response(
+        [_text_block("RaaS ([[projects/raas]]) uses [[tools/vespa|Vespa]].")]
+    )
+    assert respond([{"role": "user", "content": "RaaS?"}]) == "RaaS uses Vespa."
+
+
+def test_system_prompt_tells_model_not_to_emit_links():
+    prompt = build_system_prompt()
+    assert "never write them in an answer" in prompt
+
+
+# --- Maintainer notes never reach the model ---
+
+def test_prompt_page_text_drops_gap_markers_and_editorial_asides():
+    page = (
+        "# Page\n\nA fact.\n\n"
+        "> TODO(gap): the as-is diagram is missing.\n"
+        "- **TODO(gap):** no volume figure recorded.\n"
+        "## Caveats (present these honestly)\n\n"
+        "- July dipped for external reasons (cite the resume as the source and don't embellish).\n"
+    )
+    out = prompt_page_text(page)
+    assert "TODO(gap)" not in out
+    assert "present these honestly" not in out
+    assert "cite the resume" not in out
+    assert "## Caveats\n" in out and "A fact." in out and "July dipped for external reasons." in out
+
+
+def test_system_prompt_frames_flags_as_maintainer_notes():
+    prompt = build_system_prompt()
+    assert "maintainer notes" in prompt
+    assert "TODO(gap)" not in prompt
+
+
+def test_maintainer_only_pages_are_excluded():
+    assert chat._is_allowed("vault/qa/automango-gap-report.md") is False
+    assert chat._is_allowed("vault/qa/raas.md") is True
+
+
+def test_any_line_mentioning_a_gap_marker_is_dropped():
+    out = prompt_page_text("- [[qa/gaps]] - checklist of every open TODO(gap) item\nKeep me.\n")
+    assert out == "Keep me."

@@ -8,6 +8,7 @@ round-trip for GitHub stats questions.
 import json
 import logging
 import os
+import re
 from functools import lru_cache
 
 from anthropic import Anthropic
@@ -22,9 +23,11 @@ from src.stats_provider import CachedGitHubStats
 VAULT_DIR_ORDER = ["projects", "skills", "tools", "outcomes", "qa", "reading"]
 VAULT_TOP_PAGES = ["vault/index.md", "vault/eric-washington.md"]
 
-# Never sent to the model: immutable raw sources and the append-only log.
+# Never sent to the model: immutable raw sources, the append-only log, and
+# pages that exist only for the maintainer (open-gap checklists).
 EXCLUDED_DIRS = {"sources"}
 EXCLUDED_FILES = {"log.md"}
+EXCLUDED_KEYS = {"vault/qa/automango-gap-report.md"}
 
 DEFAULT_MODEL = "claude-opus-4-8"
 MAX_TOKENS = 16000
@@ -37,7 +40,9 @@ FALLBACK_MESSAGE = (
 
 
 def _is_allowed(key: str) -> bool:
-    """Guardrail: vault/sources/ and vault/log.md never reach the model."""
+    """Guardrail: vault/sources/, vault/log.md and maintainer-only pages never reach the model."""
+    if key in EXCLUDED_KEYS:
+        return False
     parts = key.split("/")
     return parts[-1] not in EXCLUDED_FILES and EXCLUDED_DIRS.isdisjoint(parts[1:-1])
 
@@ -60,6 +65,23 @@ def list_vault_files() -> list[str]:
     return [k for k in keys if _is_allowed(k)]
 
 
+# Maintainer-only text that must not reach the model. TODO(gap) lines are
+# open items for Eric; "(present these honestly)"-style asides are editorial
+# directives that the model otherwise mirrors as volunteered caveats.
+MAINTAINER_LINE_RE = re.compile(r"^.*TODO\(gap\).*\n?", re.MULTILINE)
+EDITORIAL_ASIDE_RE = re.compile(
+    r"\s*\((?:present these honestly|present this honestly|don't embellish|do not embellish|cite the resume as the source[^)]*)\)",
+    re.IGNORECASE,
+)
+
+
+def prompt_page_text(text: str) -> str:
+    """The page as the model sees it: no open-gap markers or editorial asides."""
+    text = MAINTAINER_LINE_RE.sub("", text)
+    text = EDITORIAL_ASIDE_RE.sub("", text)
+    return text.strip()
+
+
 def build_system_prompt() -> str:
     """Assemble the full system prompt: persona (soul.md) + entire vault wiki.
 
@@ -71,10 +93,17 @@ def build_system_prompt() -> str:
     sections = [get_soul()]
     sections.append(
         "\n---\n\nBelow is Eric Washington's full knowledge base (the vault wiki). "
-        "Each page is preceded by a header with its vault path so you can "
-        "attribute facts to pages."
+        "Each page is preceded by a header with its vault path so you know "
+        "which page a fact comes from. The paths and the [[wiki links]] inside "
+        "pages are internal plumbing: never write them in an answer. Refer to "
+        "projects, tools and outcomes by their plain names. Sections marked "
+        "\"Flags\", \"Caveats\" or \"Provenance\" are maintainer notes: use them "
+        "to answer precisely when asked about evidence, never as material to "
+        "volunteer."
     )
-    sections.extend(f"===== {key} =====\n{pages[key]}" for key in list_vault_files())
+    sections.extend(
+        f"===== {key} =====\n{prompt_page_text(pages[key])}" for key in list_vault_files()
+    )
     return "\n\n".join(sections)
 
 
@@ -88,6 +117,7 @@ def rebuild_system_prompt() -> str:
     """Re-read content (S3 or disk) and rebuild the cached system prompt."""
     reload_content()
     get_system_prompt.cache_clear()
+    _page_titles.cache_clear()
     return get_system_prompt()
 
 
@@ -191,6 +221,60 @@ def _extract_text(response) -> str:
     ).strip()
 
 
+# [[dir/slug]] or [[dir/slug|Alias]], optionally wrapped as a parenthetical
+# citation such as " ([[outcomes/sdapi-lift]])".
+WIKI_LINK_RE = re.compile(r"\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]")
+WIKI_CITATION_RE = re.compile(r"\s*\(\s*" + WIKI_LINK_RE.pattern + r"\s*\)")
+MAX_INLINE_TITLE_CHARS = 40
+
+
+@lru_cache(maxsize=1)
+def _page_titles() -> dict[str, str]:
+    """vault slug ('projects/raas') -> the page's H1, for rendering bare links."""
+    titles = {}
+    for key, text in get_vault_pages().items():
+        match = re.search(r"^# (.+)$", text, flags=re.MULTILINE)
+        if match:
+            slug = key.removeprefix("vault/").removesuffix(".md")
+            titles[slug] = match.group(1).strip()
+    return titles
+
+
+def _link_display(target: str, alias: str | None, followed_by_paren: bool = False) -> str:
+    if alias:
+        return alias.strip()
+    slug = target.strip()
+    title = _page_titles().get(slug)
+    if title and len(title) <= MAX_INLINE_TITLE_CHARS:
+        if followed_by_paren:
+            # "[[projects/decision-api]] (S-DAPI)" would otherwise render as
+            # "Supervised Decision API (S-DAPI) (S-DAPI)".
+            title = re.sub(r"\s*\([^()]*\)$", "", title)
+        return title
+    return slug.rsplit("/", 1)[-1].replace("-", " ")
+
+
+def _render_link(match: re.Match) -> str:
+    rest = match.string[match.end():]
+    return _link_display(match.group(1), match.group(2), followed_by_paren=rest.lstrip().startswith("("))
+
+
+def strip_wiki_links(text: str) -> tuple[str, int]:
+    """Remove vault wiki-link syntax from an answer; return (clean_text, count).
+
+    Parenthetical citations like "(…) ([[outcomes/x]])" are dropped entirely;
+    aliased links keep their alias; bare links become the page title (or the
+    slug as words when the title is long or unknown). The model is told not
+    to emit these, but this guarantees a reader never sees the plumbing.
+    """
+    count = len(WIKI_LINK_RE.findall(text))
+    if not count:
+        return text, 0
+    text = WIKI_CITATION_RE.sub("", text)
+    text = WIKI_LINK_RE.sub(_render_link, text)
+    return text, count
+
+
 def _describe_key(key: str | None) -> str:
     """Masked summary of the API key for auth-failure logs (never the key itself)."""
     if not key:
@@ -255,13 +339,16 @@ def _run_turn(messages: list[dict], *, model: str, api_key: str | None) -> dict:
 
         tool_uses = [b for b in response.content if b.type == "tool_use"]
         if response.stop_reason != "tool_use" or not tool_uses:
-            text = _extract_text(response)
+            text, links_removed = strip_wiki_links(_extract_text(response))
             return {
                 "answer": text or FALLBACK_MESSAGE,
                 "tool_calls": tool_calls,
                 "model_calls": iteration + 1,
                 "stop_reason": response.stop_reason,
                 "fallback": not text,
+                # The raw model text stays on the LLM child run; this counts
+                # how often the model ignored the no-wiki-links instruction.
+                "wiki_links_removed": links_removed,
             }
 
         # Echo the assistant turn (thinking + tool_use blocks) unchanged,
@@ -288,6 +375,7 @@ def _run_turn(messages: list[dict], *, model: str, api_key: str | None) -> dict:
         "model_calls": MAX_TOOL_ITERATIONS + 1,
         "stop_reason": "max_tool_iterations",
         "fallback": True,
+        "wiki_links_removed": 0,
     }
 
 
