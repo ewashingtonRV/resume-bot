@@ -50,13 +50,13 @@ def chat_endpoint(request: ChatRequest):
         ChatResponse with updated messages and thread_id
     """
     try:
-        # Thread ID is kept for API compatibility; conversation state is
-        # carried entirely by the messages the client sends.
+        # Conversation state is carried entirely by the messages the client
+        # sends; thread_id only groups this turn's trace with earlier turns.
         thread_id = request.thread_id or str(uuid.uuid4())
 
         messages = [msg.model_dump() for msg in request.messages]
         if messages:
-            answer = respond(messages)
+            answer = respond(messages, thread_id=thread_id, metadata={"surface": "fastapi"})
             messages.append({"role": "assistant", "content": answer})
 
         response_messages = [Message(**msg) for msg in messages]

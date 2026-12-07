@@ -60,6 +60,9 @@ def test_topic_click_seeds_chat(mock_respond):
     mock_respond.assert_called_once()
     history_arg = mock_respond.call_args.args[0]
     assert history_arg[0]["content"] == TOPICS[0].question
+    # Each conversation is traced under the session's thread id.
+    assert mock_respond.call_args.kwargs["thread_id"] == at.session_state["thread_id"]
+    assert mock_respond.call_args.kwargs["metadata"] == {"surface": "streamlit"}
 
 
 def test_chat_input_round_trip(mock_respond):
@@ -80,11 +83,15 @@ def test_new_chat_clears_history(mock_respond):
     at.chat_input[0].set_value("Hello").run()
     assert len(at.session_state["messages"]) == 2
 
+    first_thread = at.session_state["thread_id"]
+    assert len(first_thread) == 36  # UUID
+
     at.button(key="new_chat").click().run()
     assert not at.exception
     assert at.session_state["messages"] == []
-    # Back to the greeting.
+    # Back to the greeting, with a fresh thread id so traces don't merge.
     assert len(at.chat_message) == 1
+    assert at.session_state["thread_id"] != first_thread
 
 
 def test_debug_expander_only_with_flag(mock_respond, monkeypatch):

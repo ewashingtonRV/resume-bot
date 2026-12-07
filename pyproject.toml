@@ -20,6 +20,7 @@ dependencies = [
     "requests>=2.32.0",
     "streamlit>=1.45.0",
     "ipykernel>=6.29.5",
+    "langsmith>=0.4",
 ]
 
 [dependency-groups]
