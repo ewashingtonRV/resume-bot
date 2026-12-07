@@ -10,7 +10,9 @@ from unittest.mock import patch
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from apps import streamlit_app
 from apps.streamlit_app import TOPICS, best_pr_window, github_activity_blurb
+from src import guardrails
 
 APP = "apps/streamlit_app.py"
 MOCK_ANSWER = "Mock answer from Remy."
@@ -144,3 +146,45 @@ def test_github_topic_label_uses_live_blurb(mock_respond, monkeypatch):
         at = run_app()
     github = [b for b in topic_buttons(at) if "GitHub" in b.label][0]
     assert "15 PRs in the last 7 days" in github.label
+
+
+# --- Guardrails in the UI ---
+
+def _full_history():
+    history = []
+    for i in range(guardrails.MAX_USER_TURNS):
+        history += [{"role": "user", "content": f"q{i}"}, {"role": "assistant", "content": "a"}]
+    return history
+
+
+def test_turn_cap_disables_input_and_blocks_model(mock_respond):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.session_state["messages"] = _full_history()
+    at.session_state["thread_id"] = "t"
+    at.run()
+    assert not at.exception
+    assert at.chat_input[0].disabled is True
+    assert "new chat" in at.chat_input[0].placeholder.lower()
+
+    # A topic click still routes through handle_user_turn and must be refused.
+    at.sidebar.button(key=TOPICS[0].key).click().run()
+    assert not at.exception
+    mock_respond.assert_not_called()
+    assert len(at.session_state["messages"]) == 2 * guardrails.MAX_USER_TURNS
+    assert any("limit" in w.value for w in at.warning)
+
+
+def test_chat_input_enforces_max_chars(mock_respond):
+    at = run_app()
+    assert at.chat_input[0].max_chars == guardrails.MAX_MESSAGE_CHARS
+
+
+def test_rate_limit_blocks_without_touching_history(mock_respond):
+    streamlit_app.rate_limiter.clear()
+    with patch.object(guardrails.RateLimiter, "allow", return_value=False):
+        at = run_app()
+        at.chat_input[0].set_value("Hello").run()
+    assert not at.exception
+    mock_respond.assert_not_called()
+    assert at.session_state["messages"] == []
+    assert any("faster" in w.value for w in at.warning)

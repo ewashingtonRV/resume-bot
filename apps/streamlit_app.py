@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 # container, which has no .env and gets its config from the task definition.
 load_dotenv()
 
-from src import stats_provider
+from src import guardrails, stats_provider
 from src.chat import GITHUB_LOOKBACK_WINDOWS, get_system_prompt, respond
 from src.content_store import get_resume
 
@@ -69,12 +69,12 @@ class Topic(NamedTuple):
 TOPICS = [
     Topic(
         "Forward Deployed Engineering",
-        "RFPs: fully manual → 2/3 automated",
+        "RFPs: fully manual process → 2/3 automated",
         "Tell me about the Forward Deployed Engineering team Eric leads. How did they take the sales RFP process from fully manual to mostly automated, and how did the people needed per RFP change?",
     ),
     Topic(
         "Article recommendations",
-        "two-tower model optimized for relevance and monetary impact",
+        "two-tower model optimized for monetization",
         "How does the Read Next recommendation system work, and how does the two-tower model that's served in pure NumPy fit in?",
     ),
     Topic(
@@ -258,6 +258,34 @@ def start_new_thread():
     st.session_state.thread_id = str(uuid.uuid4())
 
 
+@st.cache_resource
+def rate_limiter() -> guardrails.RateLimiter:
+    """One limiter per process; keyed by session so visitors don't share a budget."""
+    return guardrails.RateLimiter()
+
+
+def session_key() -> str:
+    """Stable per-browser-session key for rate limiting (survives New chat)."""
+    if "session_key" not in st.session_state:
+        st.session_state.session_key = str(uuid.uuid4())
+    return st.session_state.session_key
+
+
+def guard_user_turn(text: str) -> str | None:
+    """Return a notice if this turn must not reach the model, else None.
+
+    Order matters: the turn cap is checked before the rate limiter so a
+    capped conversation never consumes rate budget.
+    """
+    if guardrails.turn_limit_reached(st.session_state.messages):
+        return guardrails.TURN_LIMIT_REACHED
+    if guardrails.message_too_long(text):
+        return guardrails.MESSAGE_TOO_LONG
+    if not rate_limiter().allow(session_key()):
+        return guardrails.RATE_LIMITED
+    return None
+
+
 def initialize_session_state():
     """Initialize session state variables."""
     if "messages" not in st.session_state or "thread_id" not in st.session_state:
@@ -387,6 +415,14 @@ def display_chat_history(show_greeting: bool = True):
 
 def handle_user_turn(text: str):
     """Append the user's message, call Remy, and stream the answer."""
+    notice = guard_user_turn(text)
+    if notice:
+        # Not persisted to history: the blocked turn never happened as far as
+        # the model is concerned, and the notice vanishes on the next rerun.
+        with st.chat_message("assistant", avatar=REMY_AVATAR):
+            st.warning(notice)
+        return
+
     st.session_state.messages.append({"role": "user", "content": text})
 
     with st.chat_message("user", avatar=USER_AVATAR):
@@ -431,7 +467,12 @@ def main():
 
     # chat_input is pinned to the bottom regardless of call order, so read it
     # before rendering history: a pending turn hides the empty-state greeting.
-    typed = st.chat_input("Message Remy")
+    at_turn_cap = guardrails.turn_limit_reached(st.session_state.messages)
+    typed = st.chat_input(
+        "Start a new chat to continue" if at_turn_cap else "Message Remy",
+        max_chars=guardrails.MAX_MESSAGE_CHARS,
+        disabled=at_turn_cap,
+    )
     text = typed or topic_question
 
     display_chat_history(show_greeting=not text)
