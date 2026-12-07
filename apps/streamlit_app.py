@@ -131,7 +131,7 @@ def github_activity_blurb(fallback: str = "live") -> str:
 
 
 GREETING = (
-    "Hi, I'm Remy, Eric's résumé assistant. Ask me about anything he has "
+    "Hi, I'm Remy, Eric's résumé assistant. Ask me about anything he's "
     "built, the stack behind it, or the results it moved. The topics in the "
     "side panel are good places to start."
 )
@@ -176,6 +176,21 @@ CSS = f"""
     .stApp,
     [data-testid="stAppViewContainer"] {{
         height: 100dvh !important;
+    }}
+}}
+
+/* iOS only (-webkit-touch-callout exists on no other engine): Safari's
+   bottom toolbar, and the in-app Safari view opened from Messages, overlay
+   the last ~80px of the page even when dvh is honoured. Lift the pinned
+   chat input above that band so it is always reachable. */
+@supports (-webkit-touch-callout: none) {{
+    @media (max-width: 767px) {{
+        [data-testid="stBottom"] {{
+            padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)) !important;
+        }}
+        [data-testid="stBottom"] > div {{
+            background: inherit;
+        }}
     }}
 }}
 
