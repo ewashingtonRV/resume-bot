@@ -169,6 +169,16 @@ CSS = f"""
     }}
 }}
 
+/* Mobile Safari sizes 100vh to include the area behind its toolbars, so the
+   bottom-pinned chat input can sit under the toolbar and never be seen.
+   dvh tracks the visible viewport; on desktop it equals vh. */
+@supports (height: 100dvh) {{
+    .stApp,
+    [data-testid="stAppViewContainer"] {{
+        height: 100dvh !important;
+    }}
+}}
+
 /* Phones: the open drawer takes most of the screen so the topic cards read
    as a list, and the chat column runs edge to edge. */
 @media (max-width: 767px) {{
