@@ -100,7 +100,7 @@ class GitHubStats:
             {"category_name": "end-of-section-links", "repos": ["eosl_v2"]},
             {"category_name": "recommendation models", "repos": ["rvo-sdapi-models", "tfe_databricks_datascience",
                                                                  "read-next-rec-model", "read-next-api"]},
-            {"category_name": "smart links", "repos": ["healthline-smart-links", "end_of_section_links"]},
+            {"category_name": "smart links", "repos": ["healthline-smart-links"]},
             {"category_name": "article tagging", "repos": ["healthline-kmeta-tagging", "healthline-smart-links",
                                                            "healthline-update-text-data", "healthline-write-content-app-data"]}
         ]

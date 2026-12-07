@@ -152,6 +152,7 @@ def test_turn_run_records_question_answer_and_metadata(
         "model_calls": 1,
         "stop_reason": "end_turn",
         "fallback": False,
+        "wiki_links_removed": 0,
     }
     md = turn.metadata
     assert md["thread_id"] == md["session_id"] == "thread-1"
