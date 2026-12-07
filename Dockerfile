@@ -25,6 +25,8 @@ RUN uv export --frozen --no-dev --no-emit-project --format requirements-txt -o /
 
 COPY apps/ apps/
 COPY src/ src/
+# Streamlit reads $CWD/.streamlit/config.toml — ships the theme to ECS.
+COPY .streamlit/ .streamlit/
 
 # Run as non-root
 RUN useradd --create-home appuser

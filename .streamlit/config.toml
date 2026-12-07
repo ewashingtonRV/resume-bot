@@ -1,0 +1,21 @@
+# Remy theme: light, navy accent, Inter. Inter itself is loaded by a CSS
+# @import in apps/streamlit_app.py (theme.fontFaces only accepts raw font
+# file URLs). The Dockerfile copies this directory so ECS gets the same look.
+[theme]
+base = "light"
+primaryColor = "#1B2A4A"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F5F6F8"
+textColor = "#1A1D23"
+linkColor = "#1B2A4A"
+font = "Inter, sans-serif"
+headingFont = "Inter, sans-serif"
+baseRadius = "0.5rem"
+borderColor = "#E5E7EB"
+showWidgetBorder = true
+showSidebarBorder = true
+
+[theme.sidebar]
+backgroundColor = "#F5F6F8"
+secondaryBackgroundColor = "#FFFFFF"
+borderColor = "#E5E7EB"

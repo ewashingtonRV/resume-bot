@@ -105,3 +105,5 @@ data/github_stats/
 explore-uv/
 scratch.ipynb
 /vault/
+# Streamlit secrets (none used today; defensive)
+.streamlit/secrets.toml

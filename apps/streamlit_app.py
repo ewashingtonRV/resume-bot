@@ -1,13 +1,229 @@
-import streamlit as st
-import logging
-import time
-import re
+"""Streamlit chat UI for Remy, Eric Washington's résumé assistant.
 
-from src.chat import get_system_prompt, respond
+Layout ("profile + chat"): the sidebar is Eric's profile card with a résumé
+download, LinkedIn, and topic buttons that seed the chat; the main area is a
+slim header plus the conversation. Theme lives in .streamlit/config.toml.
+"""
+
+import logging
+import os
+import re
+import time
+from typing import Callable, NamedTuple
+
+import streamlit as st
+
+from src import stats_provider
+from src.chat import GITHUB_LOOKBACK_WINDOWS, get_system_prompt, respond
 from src.content_store import get_resume
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
+
+
+# --------------------------------------------------------------------------
+# Profile content and styling constants.
+# Hardcoded on purpose: the deployed image has no vault on disk, and these
+# facts change rarely. Metrics mirror vault/index.md outcomes.
+# --------------------------------------------------------------------------
+
+NAVY = "#1B2A4A"
+TEXT = "#1A1D23"
+MUTED = "#6B7280"
+BORDER = "#E5E7EB"
+
+PROFILE = {
+    "name": "Eric Washington",
+    "initials": "EW",
+    "title": "Director of Data Science",
+    "company": "RVO Health",
+    "location": "Durham, North Carolina",
+    "summary": (
+        "Leads a Forward Deployed Engineering team automating internal "
+        "operations, and owns the company's ML models while still writing "
+        "production code."
+    ),
+}
+LINKEDIN_URL = "https://www.linkedin.com/in/eric-washington-111a935a/"
+
+
+class Topic(NamedTuple):
+    label: str
+    metric: str
+    question: str
+    metric_fn: Callable[[], str] | None = None  # live subtitle; `metric` is the fallback
+
+    @property
+    def key(self) -> str:
+        """Widget key; also becomes a `st-key-topic-<slug>` CSS class."""
+        slug = re.sub(r"[^a-z0-9]+", "-", self.label.lower()).strip("-")
+        return f"topic-{slug}"
+
+
+TOPICS = [
+    Topic(
+        "Forward Deployed Engineering",
+        "RFPs: fully manual → 2/3 automated",
+        "Tell me about the Forward Deployed Engineering team Eric leads. How did they take the sales RFP process from fully manual to mostly automated, and how did the people needed per RFP change?",
+    ),
+    Topic(
+        "Article recommendations",
+        "two-tower model optimized for relevance and monetary impact",
+        "How does the Read Next recommendation system work, and how does the two-tower model that's served in pure NumPy fit in?",
+    ),
+    Topic(
+        "End-of-section links",
+        "clinical tagging of every section",
+        "How does the end-of-section linking service tag each Healthline section clinically, and how does that tagging drive the links it picks?",
+    ),
+    Topic(
+        "Decision API (S-DAPI)",
+        "+36% CTR, +50% RPV on Healthline",
+        "How does S-DAPI's bandit-plus-model approach work, and what did the Healthline tests show?",
+    ),
+    Topic(
+        "Recent GitHub activity",
+        "live",
+        "What has Eric been working on in GitHub over the last 30 days?",
+        metric_fn=lambda: github_activity_blurb(),
+    ),
+    Topic(
+        "What Eric's been reading",
+        "favorites and current read",
+        "What has Eric been reading lately, and does he have any favorites?",
+    ),
+]
+
+def best_pr_window(rows: list[dict]) -> dict | None:
+    """The lookback window with the most pull requests per day."""
+    usable = [r for r in rows if int(r.get("lookback_days", 0)) > 0]
+    if not usable:
+        return None
+    return max(usable, key=lambda r: int(r["total_pull_requests"]) / int(r["lookback_days"]))
+
+
+def _github_user_rows() -> list[dict]:
+    """All user-stats windows from the snapshot (S3 in prod, data/github_stats/ locally)."""
+    try:
+        stats = stats_provider.CachedGitHubStats()
+    except ValueError:  # no snapshot anywhere
+        return []
+    return [stats.get_user_stats(lookback_days=d) for d in GITHUB_LOOKBACK_WINDOWS]
+
+
+def github_activity_blurb(fallback: str = "live") -> str:
+    """Sidebar subtitle like '15 PRs in the last 7 days'; `fallback` if stats are unavailable."""
+    try:
+        best = best_pr_window(_github_user_rows())
+    except Exception as e:  # never let a stats hiccup break the sidebar
+        logging.warning(f"GitHub blurb unavailable: {e}")
+        return fallback
+    if not best:
+        return fallback
+    prs, days = int(best["total_pull_requests"]), int(best["lookback_days"])
+    return f"{prs} PRs in the last {days} days"
+
+
+GREETING = (
+    "Hi, I'm Remy, Eric's résumé assistant. Ask me about anything he has "
+    "built, the stack behind it, or the results it moved. The topics on the "
+    "left are good places to start."
+)
+FOOTER_NOTE = (
+    "Remy answers from Eric's knowledge base and can look up his recent "
+    "GitHub activity. It won't speculate beyond what's documented."
+)
+
+
+def _initials_svg(text: str, bg: str, fg: str = "#FFFFFF", size: int = 32) -> str:
+    """Round initials badge as an inline SVG string (accepted by st.chat_message avatar)."""
+    font_size = 15 if len(text) == 1 else 11
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 32 32">'
+        f'<circle cx="16" cy="16" r="16" fill="{bg}"/>'
+        f'<text x="16" y="16" dy="0.35em" text-anchor="middle" '
+        f'font-family="Inter, Helvetica, Arial, sans-serif" font-size="{font_size}" '
+        f'font-weight="600" fill="{fg}">{text}</text></svg>'
+    )
+
+
+REMY_AVATAR = _initials_svg("R", NAVY)
+USER_AVATAR = _initials_svg("You", BORDER, fg=TEXT)
+
+CSS = f"""
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+/* Wider sidebar so the profile card and topic list breathe. */
+section[data-testid="stSidebar"] {{
+    width: 340px !important;
+    min-width: 340px !important;
+}}
+
+/* Topic buttons read as a list: left-aligned label + muted metric.
+   They are the only keyed (st-key-topic-*) buttons in the sidebar, and the
+   only ones with a help tooltip wrapper. */
+section[data-testid="stSidebar"] [class*="st-key-topic-"] button,
+section[data-testid="stSidebar"] [data-testid="stTooltipHoverTarget"] > button {{
+    justify-content: flex-start !important;
+    text-align: left !important;
+}}
+section[data-testid="stSidebar"] [class*="st-key-topic-"] button [data-testid="stMarkdownContainer"],
+section[data-testid="stSidebar"] [class*="st-key-topic-"] button p,
+section[data-testid="stSidebar"] [data-testid="stTooltipHoverTarget"] > button p {{
+    text-align: left !important;
+    width: 100%;
+}}
+/* The :gray[] metric sits on its own line under the label. */
+section[data-testid="stSidebar"] [class*="st-key-topic-"] button .stMarkdownColoredText {{
+    display: block;
+    margin-top: 0.1rem;
+}}
+
+.remy-eyebrow {{
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: {MUTED};
+    margin: 0.5rem 0 0.25rem;
+}}
+.remy-profile {{
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-bottom: 0.25rem;
+}}
+.remy-avatar-lg {{
+    width: 64px; height: 64px; border-radius: 32px;
+    background: {NAVY}; color: #FFFFFF;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px; font-weight: 600; letter-spacing: 0.02em;
+}}
+.remy-name {{ font-size: 1.35rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.25; }}
+.remy-title {{ font-size: 0.9rem; color: #4B5563; }}
+.remy-location {{ font-size: 0.82rem; color: {MUTED}; display: flex; align-items: center; gap: 0.35rem; }}
+
+.remy-header {{ display: flex; align-items: center; gap: 0.75rem; }}
+.remy-mark {{
+    width: 36px; height: 36px; border-radius: 10px;
+    background: #E8ECF3; color: {NAVY};
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 15px;
+}}
+.remy-header-name {{ font-size: 0.95rem; font-weight: 600; line-height: 1.2; }}
+.remy-header-sub {{ font-size: 0.78rem; color: {MUTED}; }}
+"""
+
+PIN_ICON = (
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" aria-hidden="true"><path d="M12 22s7-6.5 7-12a7 7 0 1 0-14 0c0 5.5 7 12 7 12z"/>'
+    '<circle cx="12" cy="10" r="2.5"/></svg>'
+)
+
+
+# --------------------------------------------------------------------------
+# Chat plumbing (unchanged behavior).
+# --------------------------------------------------------------------------
 
 def response_generator(response):
     """Generator that yields chunks of text while preserving markdown formatting."""
@@ -29,10 +245,12 @@ def response_generator(response):
     if current_chunk.strip():
         yield current_chunk
 
+
 def initialize_session_state():
     """Initialize session state variables."""
     if "messages" not in st.session_state:
         st.session_state.messages = []
+
 
 def get_response(question: str) -> str | None:
     """Get Remy's answer for the current conversation."""
@@ -48,11 +266,6 @@ def get_response(question: str) -> str | None:
         logging.error(f"Response error: {str(e)}")
         return None
 
-def display_chat_history():
-    """Display the existing chat history."""
-    for message in st.session_state.messages:
-        with st.chat_message(message["role"]):
-            st.markdown(message["content"])
 
 @st.cache_resource(show_spinner="Loading Remy's knowledge base...")
 def load_knowledge_base() -> str:
@@ -60,8 +273,134 @@ def load_knowledge_base() -> str:
     return get_system_prompt()
 
 
+# --------------------------------------------------------------------------
+# UI pieces.
+# --------------------------------------------------------------------------
+
+def inject_css():
+    st.html(f"<style>{CSS}</style>")
+
+
+def _topic_label(topic: Topic) -> str:
+    metric = topic.metric_fn() if topic.metric_fn else topic.metric
+    return f"{topic.label}  :small[:gray[{metric}]]"
+
+
+def render_sidebar(resume_text: str | None) -> str | None:
+    """Eric's profile card. Returns the question of a clicked topic, else None."""
+    chosen: str | None = None
+    with st.sidebar:
+        st.html(
+            f'<div class="remy-profile">'
+            f'<div class="remy-avatar-lg">{PROFILE["initials"]}</div>'
+            f'<div>'
+            f'<div class="remy-name">{PROFILE["name"]}</div>'
+            f'<div class="remy-title">{PROFILE["title"]} · {PROFILE["company"]}</div>'
+            f'<div class="remy-location">{PIN_ICON}<span>{PROFILE["location"]}</span></div>'
+            f'</div></div>'
+        )
+        st.markdown(PROFILE["summary"])
+
+        if resume_text:
+            st.download_button(
+                label="Download résumé",
+                data=resume_text,
+                file_name="Eric_Washington_Resume.md",
+                mime="text/markdown",
+                type="primary",
+                use_container_width=True,
+                icon=":material/download:",
+            )
+        st.link_button(
+            "LinkedIn",
+            LINKEDIN_URL,
+            use_container_width=True,
+            icon=":material/open_in_new:",
+        )
+
+        st.html('<div class="remy-eyebrow">Ask Remy about</div>')
+        for topic in TOPICS:
+            if st.button(
+                _topic_label(topic),
+                key=topic.key,
+                help=topic.question,
+                use_container_width=True,
+            ):
+                chosen = topic.question
+
+        st.caption(FOOTER_NOTE)
+
+        if os.getenv("REMY_DEBUG") == "1":
+            with st.expander("Debug"):
+                st.text(f"Total messages: {len(st.session_state.messages)}")
+                st.json(st.session_state.messages)
+    return chosen
+
+
+def render_header():
+    """Slim header: Remy mark + name on the left, New chat on the right."""
+    left, right = st.columns([3, 1], vertical_alignment="center")
+    with left:
+        st.html(
+            '<div class="remy-header">'
+            '<div class="remy-mark">R</div>'
+            '<div><div class="remy-header-name">Remy</div>'
+            '<div class="remy-header-sub">Eric\'s résumé assistant</div></div>'
+            '</div>'
+        )
+    with right:
+        if st.button(
+            "New chat",
+            key="new_chat",
+            icon=":material/add_comment:",
+            use_container_width=True,
+        ):
+            st.session_state.messages = []
+
+
+def display_chat_history(show_greeting: bool = True):
+    """Display the existing chat history, or the greeting when empty."""
+    if not st.session_state.messages:
+        if show_greeting:
+            with st.chat_message("assistant", avatar=REMY_AVATAR):
+                st.markdown(GREETING)
+        return
+    for message in st.session_state.messages:
+        avatar = REMY_AVATAR if message["role"] == "assistant" else USER_AVATAR
+        with st.chat_message(message["role"], avatar=avatar):
+            st.markdown(message["content"])
+
+
+def handle_user_turn(text: str):
+    """Append the user's message, call Remy, and stream the answer."""
+    st.session_state.messages.append({"role": "user", "content": text})
+
+    with st.chat_message("user", avatar=USER_AVATAR):
+        st.markdown(text)
+
+    with st.chat_message("assistant", avatar=REMY_AVATAR):
+        with st.spinner("Thinking..."):
+            response = get_response(text)
+
+        if response:
+            response_placeholder = st.empty()
+            full_response = ""
+            for chunk in response_generator(response):
+                full_response += chunk
+                response_placeholder.markdown(full_response + "▌")
+            response_placeholder.markdown(full_response)
+        else:
+            st.error("Sorry, I encountered an error processing your question.")
+
+
 def main():
-    st.title("Eric's Resume Bot")
+    st.set_page_config(
+        page_title="Remy · Eric's résumé assistant",
+        page_icon=":material/chat:",
+        layout="centered",
+        initial_sidebar_state="expanded",
+    )
+    inject_css()
 
     try:
         load_knowledge_base()
@@ -70,76 +409,21 @@ def main():
         st.error("Remy couldn't load his knowledge base. Please try again shortly.")
         st.stop()
 
-    resume_text = get_resume()
-
-    # Display resume and bot introduction
-    st.markdown("""Hi I'm Remy, Eric's resume bot! I am designed to answer questions about the RVOH bullets on Eric's resume.
-
-Here are some sample questions you can ask me:
-* Can you tell me more about how Eric's Medical Taxonomy Enrichment service works?
-* What is Relevance as a Service and how does it work?
-* What are Eric's code contributions to the AI Agent projects in the last 30 days?
-""")
-
-    # Add download button for resume (skipped if resume.md wasn't published)
-    if resume_text:
-        st.download_button(
-            label="📄 Download Eric's Resume",
-            data=resume_text,
-            file_name="Eric_Washington_Resume.md",
-            mime="text/markdown",
-            help="Click to download Eric's resume as a Markdown file"
-        )
-    # Initialize session state
     initialize_session_state()
 
-    # Display existing chat history
-    display_chat_history()
+    # Sidebar first so a topic click is known before the thread renders.
+    topic_question = render_sidebar(get_resume())
+    render_header()
 
-    # Chat input at the bottom
-    if prompt := st.chat_input("Ask me anything about my experience..."):
-        # Add user message to session state first
-        st.session_state.messages.append({"role": "user", "content": prompt})
+    # chat_input is pinned to the bottom regardless of call order, so read it
+    # before rendering history: a pending turn hides the empty-state greeting.
+    typed = st.chat_input("Message Remy")
+    text = typed or topic_question
 
-        # Display user message
-        with st.chat_message("user"):
-            st.markdown(prompt)
+    display_chat_history(show_greeting=not text)
+    if text:
+        handle_user_turn(text)
 
-        # Display assistant response with streaming
-        with st.chat_message("assistant"):
-            with st.spinner("Thinking..."):
-                response = get_response(prompt)
-
-            if response:
-                # Create a placeholder for streaming
-                response_placeholder = st.empty()
-                full_response = ""
-
-                # Stream the response chunk by chunk
-                for chunk in response_generator(response):
-                    full_response += chunk
-                    # Use markdown for proper formatting during streaming
-                    response_placeholder.markdown(full_response + "▌")  # Add cursor
-
-                # Final update without cursor
-                response_placeholder.markdown(full_response)
-            else:
-                st.error("Sorry, I encountered an error processing your question.")
-
-    # Sidebar with additional info
-    with st.sidebar:
-        st.header("Chat Controls")
-
-        if st.button("Clear Chat History"):
-            st.session_state.messages = []
-            st.success("Chat history cleared!")
-            st.rerun()
-
-        st.header("Debug Info")
-        st.text(f"Total messages: {len(st.session_state.messages)}")
-
-        if st.checkbox("Show raw messages"):
-            st.json(st.session_state.messages)
 
 if __name__ == "__main__":
     main()

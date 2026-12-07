@@ -16,14 +16,15 @@ A conversational AI chatbot ("Remy") that answers questions about my professiona
 
 ```
 resume-bot/
-├── vault/              # Knowledge-base wiki (projects, skills, tools, outcomes, qa)
-├── data/               # Resume markdown (download button)
+├── vault/              # Knowledge-base wiki (projects, skills, tools, outcomes, qa, reading)
+├── data/               # Resume markdown (download button), GitHub stats + Literal export (gitignored)
 ├── evals/              # Evaluation framework
 │   ├── scripts/        # Evaluation scripts
 │   └── src/            # Evaluation source code
 ├── apps/               # Application entry points
 │   ├── fastapi_app.py  # FastAPI backend
-│   └── streamlit_app.py# Streamlit frontend
+│   └── streamlit_app.py# Streamlit frontend (profile sidebar + chat)
+├── .streamlit/         # Streamlit theme (config.toml); copied into the image
 ├── scripts/            # Local-only: collect GitHub stats + upload snapshot to S3
 ├── src/                # Core bot logic
 │   ├── chat.py         # System-prompt assembly + Claude tool-call loop
@@ -55,7 +56,7 @@ GITHUB_STATS_PREFIX=github-stats/ # optional — S3 key prefix, defaults to gith
 GITHUB_TOKEN=ghp_...              # local only — used by scripts/collect_github_stats.py, never deployed
 ```
 
-AWS credentials for reading the snapshot come from the default boto3 chain (env vars, `~/.aws`, or an IAM role when deployed on AWS).
+AWS credentials for reading the snapshot come from the default boto3 chain (env vars, `~/.aws`, or an IAM role when deployed on AWS). When `GITHUB_STATS_BUCKET` is unset, the app falls back to the CSVs the collect script writes to `data/github_stats/`, so the GitHub stats tool works locally without S3.
 
 ## GitHub Stats Snapshot (S3)
 
@@ -96,6 +97,16 @@ The app caches the snapshot in-process — restart or redeploy to pick up a
 refresh. The lookback windows written by the collect script must match
 `GITHUB_LOOKBACK_WINDOWS` in `src/chat.py`.
 
+## Reading List (Literal export)
+
+Remy can also answer "what has Eric been reading?" The source is a Literal.club library export dropped into `data/reading_data/` (gitignored). A script turns it into one vault page; only the library, reviews and read-date sections are read, never account details:
+
+```bash
+uv run python scripts/build_reading_page.py   # writes vault/reading/reading-list.md from the newest export
+```
+
+Re-run it after each new export, then publish the vault as usual.
+
 ## Running the Application Locally
 
 ### Streamlit app (chat UI)
@@ -104,7 +115,7 @@ refresh. The lookback windows written by the collect script must match
 uv run streamlit run apps/streamlit_app.py
 ```
 
-Then open http://localhost:8501 in your browser. The full system prompt (persona + vault wiki) is assembled once at startup; each chat turn makes a single Claude call, plus one tool round-trip for GitHub stats questions.
+Then open http://localhost:8501 in your browser. Set `REMY_DEBUG=1` to show a debug expander (message count, raw messages) at the bottom of the sidebar. The full system prompt (persona + vault wiki) is assembled once at startup; each chat turn makes a single Claude call, plus one tool round-trip for GitHub stats questions.
 
 ### FastAPI backend
 

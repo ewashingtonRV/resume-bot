@@ -46,10 +46,33 @@ def _patched_client(bodies=None):
     return patch("src.stats_provider.boto3.client", return_value=_s3_stub(bodies))
 
 
-def test_missing_bucket_env_raises(monkeypatch):
+def test_missing_bucket_and_local_snapshot_raises(monkeypatch, tmp_path):
     monkeypatch.delenv("GITHUB_STATS_BUCKET", raising=False)
+    monkeypatch.setattr(stats_provider, "LOCAL_STATS_DIR", tmp_path / "nope")
     with pytest.raises(ValueError, match="GITHUB_STATS_BUCKET"):
         CachedGitHubStats()
+
+
+def test_local_snapshot_used_when_bucket_unset(monkeypatch, tmp_path):
+    monkeypatch.delenv("GITHUB_STATS_BUCKET", raising=False)
+    (tmp_path / "github_user_stats.csv").write_text(USER_CSV)
+    (tmp_path / "github_repo_stats.csv").write_text(REPO_CSV)
+    monkeypatch.setattr(stats_provider, "LOCAL_STATS_DIR", tmp_path)
+    stats_provider._load_local_stats.cache_clear()
+    with patch("src.stats_provider.boto3.client", side_effect=AssertionError("S3 must not be called")):
+        stats = CachedGitHubStats()
+        assert stats.source == "local"
+        assert stats.get_user_stats(lookback_days=30)["total_commits"] == 12
+        assert stats.get_repo_stats(lookback_days=30, intent_category_name="raas")["lookback_days"] == 30
+    stats_provider._load_local_stats.cache_clear()
+
+
+def test_s3_preferred_when_bucket_set(tmp_path, monkeypatch):
+    # A local snapshot must not shadow the configured bucket.
+    (tmp_path / "github_user_stats.csv").write_text(USER_CSV)
+    (tmp_path / "github_repo_stats.csv").write_text(REPO_CSV)
+    monkeypatch.setattr(stats_provider, "LOCAL_STATS_DIR", tmp_path)
+    assert CachedGitHubStats().source == "s3"
 
 
 def test_user_stats_exact_window():

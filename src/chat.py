@@ -17,7 +17,7 @@ from src.stats_provider import CachedGitHubStats
 
 # Order in which vault directories are appended after index.md and the
 # top-level eric-washington.md page.
-VAULT_DIR_ORDER = ["projects", "skills", "tools", "outcomes", "qa"]
+VAULT_DIR_ORDER = ["projects", "skills", "tools", "outcomes", "qa", "reading"]
 VAULT_TOP_PAGES = ["vault/index.md", "vault/eric-washington.md"]
 
 # Never sent to the model: immutable raw sources and the append-only log.
