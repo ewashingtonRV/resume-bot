@@ -139,9 +139,13 @@ remy_turn (chain)              inputs:   question, messages (full history)
 
 ```python
 from evals.src.traces_etl import TracesETL
-rows = TracesETL().create_eval_lod(is_local_testing=False, lookback_days=7)
+etl = TracesETL()
+rows = etl.create_eval_lod(is_local_testing=False, lookback_days=7)         # scripts
+rows = await etl.acreate_eval_lod(is_local_testing=False, lookback_days=7)  # notebooks / async code
 TracesETL.to_jsonl(rows, "data/evals/traces.jsonl")
 ```
+
+  It uses the SmithDB-backed `client.traces.query()`; the deprecated `list_runs` stops working on 2027-01-31.
 
 ## Running the Application Locally
 
