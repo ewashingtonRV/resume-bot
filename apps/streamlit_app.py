@@ -9,9 +9,15 @@ import logging
 import os
 import re
 import time
+import uuid
 from typing import Callable, NamedTuple
 
 import streamlit as st
+from dotenv import load_dotenv
+
+# Local dev: pick up ANTHROPIC_* and LANGSMITH_* from .env. No-op in the
+# container, which has no .env and gets its config from the task definition.
+load_dotenv()
 
 from src import stats_provider
 from src.chat import GITHUB_LOOKBACK_WINDOWS, get_system_prompt, respond
@@ -246,10 +252,16 @@ def response_generator(response):
         yield current_chunk
 
 
+def start_new_thread():
+    """Reset the conversation and mint a new thread id for tracing."""
+    st.session_state.messages = []
+    st.session_state.thread_id = str(uuid.uuid4())
+
+
 def initialize_session_state():
     """Initialize session state variables."""
-    if "messages" not in st.session_state:
-        st.session_state.messages = []
+    if "messages" not in st.session_state or "thread_id" not in st.session_state:
+        start_new_thread()
 
 
 def get_response(question: str) -> str | None:
@@ -258,6 +270,8 @@ def get_response(question: str) -> str | None:
         answer = respond(
             st.session_state.messages,
             api_key=st.session_state.get("anthropic_api_key"),
+            thread_id=st.session_state.thread_id,
+            metadata={"surface": "streamlit"},
         )
         st.session_state.messages.append({"role": "assistant", "content": answer})
         return answer
@@ -355,7 +369,7 @@ def render_header():
             icon=":material/add_comment:",
             use_container_width=True,
         ):
-            st.session_state.messages = []
+            start_new_thread()
 
 
 def display_chat_history(show_greeting: bool = True):

@@ -62,6 +62,9 @@ def test_chat_uses_provided_thread_id(mock_respond):
 
     assert response.status_code == 200
     assert response.json()["thread_id"] == thread_id
+    # The same id groups this turn's trace with the rest of the conversation.
+    assert mock_respond.call_args.kwargs["thread_id"] == thread_id
+    assert mock_respond.call_args.kwargs["metadata"] == {"surface": "fastapi"}
 
 
 def test_chat_generates_thread_id_when_absent(mock_respond):
@@ -74,6 +77,7 @@ def test_chat_generates_thread_id_when_absent(mock_respond):
     assert response.status_code == 200
     thread_id = response.json()["thread_id"]
     assert len(thread_id) == 36  # UUID format
+    assert mock_respond.call_args.kwargs["thread_id"] == thread_id
 
 
 def test_chat_multi_turn_messages(mock_respond):

@@ -11,7 +11,9 @@ import os
 from functools import lru_cache
 
 from anthropic import Anthropic
+from langsmith import traceable
 
+from src import tracing
 from src.content_store import get_soul, get_vault_pages, reload_content
 from src.stats_provider import CachedGitHubStats
 
@@ -155,11 +157,15 @@ TOOL_DEFINITIONS = [
 ]
 
 
+@traceable(
+    run_type="tool",
+    process_outputs=lambda out: {"content": out[0], "is_error": out[1]},
+)
 def _execute_tool(name: str, arguments: dict) -> tuple[str, bool]:
     """Run one GitHub stats tool; return (result_text, is_error).
 
     Failures are reported as text (not raised) so the model can respond
-    gracefully.
+    gracefully. Traced as a tool run named after the tool (see respond).
     """
     try:
         stats = CachedGitHubStats()  # lazy: raises here if GITHUB_STATS_BUCKET is missing
@@ -200,60 +206,138 @@ def _describe_key(key: str | None) -> str:
     return summary + (" " + ",".join(flags) if flags else "")
 
 
-def respond(messages: list[dict], api_key: str | None = None) -> str:
+def _last_user_text(messages: list[dict]) -> str | None:
+    for message in reversed(messages):
+        if message.get("role") == "user" and isinstance(message.get("content"), str):
+            return message["content"]
+    return None
+
+
+def _turn_inputs(inputs: dict) -> dict:
+    """What the remy_turn trace records as inputs. Never the API key."""
+    messages = inputs.get("messages", [])
+    return {"question": _last_user_text(messages), "messages": messages}
+
+
+@traceable(name=tracing.TURN_RUN_NAME, run_type="chain", process_inputs=_turn_inputs)
+def _run_turn(messages: list[dict], *, model: str, api_key: str | None) -> dict:
+    """One chat turn: Claude call(s) plus the tool loop. Raises on API failure.
+
+    Returns a dict so the trace carries more than the answer text:
+    which tools ran, how many model calls it took, and whether the
+    fallback message was used.
+    """
+    client = tracing.wrap_client(Anthropic(api_key=api_key))
+    # Static system prompt with a cache breakpoint so Anthropic's prompt
+    # caching serves the persona + vault prefix at ~0.1x cost.
+    system = [{
+        "type": "text",
+        "text": get_system_prompt(),
+        "cache_control": {"type": "ephemeral"},
+    }]
+    request_messages = list(messages)
+    tool_calls: list[dict] = []
+
+    for iteration in range(MAX_TOOL_ITERATIONS + 1):
+        # Last pass: forbid tools so the model must produce a text answer.
+        tool_choice = (
+            {"type": "none"} if iteration == MAX_TOOL_ITERATIONS else {"type": "auto"}
+        )
+        response = client.messages.create(
+            model=model,
+            max_tokens=MAX_TOKENS,
+            thinking={"type": "adaptive"},
+            system=system,
+            messages=request_messages,
+            tools=TOOL_DEFINITIONS,
+            tool_choice=tool_choice,
+        )
+
+        tool_uses = [b for b in response.content if b.type == "tool_use"]
+        if response.stop_reason != "tool_use" or not tool_uses:
+            text = _extract_text(response)
+            return {
+                "answer": text or FALLBACK_MESSAGE,
+                "tool_calls": tool_calls,
+                "model_calls": iteration + 1,
+                "stop_reason": response.stop_reason,
+                "fallback": not text,
+            }
+
+        # Echo the assistant turn (thinking + tool_use blocks) unchanged,
+        # then answer every tool call in a single user message.
+        request_messages.append({"role": "assistant", "content": response.content})
+        tool_results = []
+        for tool_use in tool_uses:
+            arguments = dict(tool_use.input)
+            content, is_error = _execute_tool(
+                tool_use.name, arguments, langsmith_extra={"name": tool_use.name}
+            )
+            tool_calls.append({"name": tool_use.name, "input": arguments, "is_error": is_error})
+            tool_results.append({
+                "type": "tool_result",
+                "tool_use_id": tool_use.id,
+                "content": content,
+                "is_error": is_error,
+            })
+        request_messages.append({"role": "user", "content": tool_results})
+
+    return {
+        "answer": FALLBACK_MESSAGE,
+        "tool_calls": tool_calls,
+        "model_calls": MAX_TOOL_ITERATIONS + 1,
+        "stop_reason": "max_tool_iterations",
+        "fallback": True,
+    }
+
+
+def _turn_trace_extra(
+    messages: list[dict], *, model: str, thread_id: str | None, metadata: dict | None
+) -> dict:
+    """`langsmith_extra` for the remy_turn run: metadata, tags, client."""
+    run_metadata = {
+        "model": model,
+        "is_local_testing": tracing.is_local_testing(),
+        "turn_index": sum(1 for m in messages if m.get("role") == "user"),
+        **tracing.prompt_fingerprint(get_system_prompt()),
+        **(metadata or {}),
+    }
+    if thread_id:
+        # LangSmith's Threads view groups runs on thread_id/session_id.
+        run_metadata["thread_id"] = thread_id
+        run_metadata["session_id"] = thread_id
+    tags = ["remy"]
+    if run_metadata.get("surface"):
+        tags.append(str(run_metadata["surface"]))
+    return {"metadata": run_metadata, "tags": tags, **tracing.tracing_extra()}
+
+
+def respond(
+    messages: list[dict],
+    api_key: str | None = None,
+    thread_id: str | None = None,
+    metadata: dict | None = None,
+) -> str:
     """Answer the conversation with one model call plus an optional tool loop.
 
     Args:
         messages: full chat history as {"role", "content"} dicts.
         api_key: runtime Anthropic key; falls back to ANTHROPIC_API_KEY env var.
+        thread_id: conversation id; groups this turn's trace with earlier turns.
+        metadata: extra trace metadata, e.g. {"surface": "streamlit"}.
     """
     model = os.getenv("ANTHROPIC_MODEL", DEFAULT_MODEL)
     resolved_key = api_key or os.getenv("ANTHROPIC_API_KEY")
     try:
-        client = Anthropic(api_key=resolved_key)
-        # Static system prompt with a cache breakpoint so Anthropic's prompt
-        # caching serves the persona + vault prefix at ~0.1x cost.
-        system = [{
-            "type": "text",
-            "text": get_system_prompt(),
-            "cache_control": {"type": "ephemeral"},
-        }]
-        request_messages = list(messages)
-
-        for iteration in range(MAX_TOOL_ITERATIONS + 1):
-            # Last pass: forbid tools so the model must produce a text answer.
-            tool_choice = (
-                {"type": "none"} if iteration == MAX_TOOL_ITERATIONS else {"type": "auto"}
-            )
-            response = client.messages.create(
-                model=model,
-                max_tokens=MAX_TOKENS,
-                thinking={"type": "adaptive"},
-                system=system,
-                messages=request_messages,
-                tools=TOOL_DEFINITIONS,
-                tool_choice=tool_choice,
-            )
-
-            tool_uses = [b for b in response.content if b.type == "tool_use"]
-            if response.stop_reason != "tool_use" or not tool_uses:
-                return _extract_text(response) or FALLBACK_MESSAGE
-
-            # Echo the assistant turn (thinking + tool_use blocks) unchanged,
-            # then answer every tool call in a single user message.
-            request_messages.append({"role": "assistant", "content": response.content})
-            tool_results = []
-            for tool_use in tool_uses:
-                content, is_error = _execute_tool(tool_use.name, dict(tool_use.input))
-                tool_results.append({
-                    "type": "tool_result",
-                    "tool_use_id": tool_use.id,
-                    "content": content,
-                    "is_error": is_error,
-                })
-            request_messages.append({"role": "user", "content": tool_results})
-
-        return FALLBACK_MESSAGE
+        result = _run_turn(
+            messages,
+            model=model,
+            api_key=resolved_key,
+            langsmith_extra=_turn_trace_extra(
+                messages, model=model, thread_id=thread_id, metadata=metadata
+            ),
+        )
+        return result["answer"]
     except Exception as e:
         logging.error(
             f"Anthropic call failed: {e} (model={model}, key={_describe_key(resolved_key)})"

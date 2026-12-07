@@ -6,7 +6,7 @@ name = "resume-bot"
 version = "0.1.0"
 description = "Resume Bot with FastAPI and Streamlit"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn>=0.30.0",
@@ -20,6 +20,7 @@ dependencies = [
     "requests>=2.32.0",
     "streamlit>=1.45.0",
     "ipykernel>=6.29.5",
+    "langsmith>=0.16",
 ]
 
 [dependency-groups]
