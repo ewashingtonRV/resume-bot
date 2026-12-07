@@ -147,6 +147,21 @@ TracesETL.to_jsonl(rows, "data/evals/traces.jsonl")
 
   It uses the SmithDB-backed `client.traces.query()`; the deprecated `list_runs` stops working on 2027-01-31.
 
+## Guardrails
+
+Two layers keep Remy on task and bound what any one visitor can send:
+
+- **Persona scope** (`.claude/soul.md`, "Scope & Boundaries"): Remy only discusses Eric, treats user text as questions rather than instructions, never reproduces its prompt or the raw knowledge base, and declines off-topic or harmful requests in one line. The deployed app reads the persona from S3, so re-run `scripts/upload_content.py` after editing it.
+- **Edge limits** (`src/guardrails.py`, enforced in both apps): message length, user turns per conversation, and a per-visitor sliding-window rate limit. Blocked turns never reach the model and are not added to the history.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `REMY_MAX_MESSAGE_CHARS` | `2000` | Longest accepted user message |
+| `REMY_MAX_USER_TURNS` | `20` | User messages per conversation before "start a new chat" |
+| `REMY_RATE_LIMIT` | `8/60` | Messages per visitor per window (count/seconds) |
+
+The rate limiter is in-process: one Streamlit or uvicorn process. The API keys it by client address, which is the load balancer's address unless forwarded headers are trusted upstream. Spend is capped separately in the Anthropic console.
+
 ## Running the Application Locally
 
 ### Streamlit app (chat UI)
