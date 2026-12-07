@@ -1,6 +1,7 @@
 # Secrets must never enter the image — the app reads config from runtime env vars.
 .env
 .env.*
+.streamlit/secrets.toml
 
 # Content is loaded from S3 at startup (src/content_store.py), so the vault,
 # persona and resume are deliberately NOT baked into the image.
