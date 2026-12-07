@@ -132,8 +132,8 @@ def github_activity_blurb(fallback: str = "live") -> str:
 
 GREETING = (
     "Hi, I'm Remy, Eric's résumé assistant. Ask me about anything he has "
-    "built, the stack behind it, or the results it moved. The topics on the "
-    "left are good places to start."
+    "built, the stack behind it, or the results it moved. The topics in the "
+    "side panel are good places to start."
 )
 FOOTER_NOTE = (
     "Remy answers from Eric's knowledge base and can look up his recent "
@@ -159,10 +159,29 @@ USER_AVATAR = _initials_svg("You", BORDER, fg=TEXT)
 CSS = f"""
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
-/* Wider sidebar so the profile card and topic list breathe. */
-section[data-testid="stSidebar"] {{
-    width: 340px !important;
-    min-width: 340px !important;
+/* Desktop only: a wider sidebar so the profile card and topic list breathe.
+   On phones Streamlit turns the sidebar into a full-width drawer; forcing a
+   width there leaves it half-open over the chat, so the rule is scoped. */
+@media (min-width: 768px) {{
+    section[data-testid="stSidebar"] {{
+        width: 340px !important;
+        min-width: 340px !important;
+    }}
+}}
+
+/* Phones: the open drawer takes most of the screen so the topic cards read
+   as a list, and the chat column runs edge to edge. */
+@media (max-width: 767px) {{
+    section[data-testid="stSidebar"][aria-expanded="true"] {{
+        width: min(86vw, 360px) !important;
+        min-width: min(86vw, 360px) !important;
+    }}
+    .block-container {{
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
+    }}
+    .remy-avatar-lg {{ width: 52px; height: 52px; border-radius: 26px; font-size: 18px; }}
+    .remy-name {{ font-size: 1.2rem; }}
 }}
 
 /* Topic buttons read as a list: left-aligned label + muted metric.
@@ -448,7 +467,8 @@ def main():
         page_title="Remy · Eric's résumé assistant",
         page_icon=":material/chat:",
         layout="centered",
-        initial_sidebar_state="expanded",
+        # "auto": open on desktop, collapsed into a drawer on phones.
+        initial_sidebar_state="auto",
     )
     inject_css()
 
