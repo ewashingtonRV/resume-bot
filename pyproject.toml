@@ -26,4 +26,6 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=8.0.0",
+    # scripts/build_resume_pdf.py only; the runtime image is built --no-dev.
+    "reportlab>=4.2.0",
 ]
