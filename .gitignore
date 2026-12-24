@@ -107,3 +107,6 @@ scratch.ipynb
 /vault/
 # Streamlit secrets (none used today; defensive)
 .streamlit/secrets.toml
+
+# Per-application drafts (postings, gap assessments, salary notes)
+/applications/
