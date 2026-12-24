@@ -21,7 +21,7 @@ load_dotenv()
 
 from src import guardrails, stats_provider
 from src.chat import GITHUB_LOOKBACK_WINDOWS, get_system_prompt, respond
-from src.content_store import get_resume
+from src.content_store import get_resume, get_resume_pdf
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -372,7 +372,19 @@ def _topic_label(topic: Topic) -> str:
     return f"{topic.label}  :small[:gray[{metric}]]"
 
 
-def render_sidebar(resume_text: str | None) -> str | None:
+def _resume_download() -> tuple[bytes | str, str, str] | None:
+    """(data, file name, mime) for the résumé: the PDF, falling back to the
+    markdown when no PDF has been published. None if neither exists."""
+    pdf = get_resume_pdf()
+    if pdf:
+        return pdf, "Eric_Washington_Resume.pdf", "application/pdf"
+    text = get_resume()
+    if text:
+        return text, "Eric_Washington_Resume.md", "text/markdown"
+    return None
+
+
+def render_sidebar(resume: tuple[bytes | str, str, str] | None) -> str | None:
     """Eric's profile card. Returns the question of a clicked topic, else None."""
     chosen: str | None = None
     with st.sidebar:
@@ -387,12 +399,13 @@ def render_sidebar(resume_text: str | None) -> str | None:
         )
         st.markdown(PROFILE["summary"])
 
-        if resume_text:
+        if resume:
+            data, file_name, mime = resume
             st.download_button(
                 label="Download résumé",
-                data=resume_text,
-                file_name="Eric_Washington_Resume.md",
-                mime="text/markdown",
+                data=data,
+                file_name=file_name,
+                mime=mime,
                 type="primary",
                 use_container_width=True,
                 icon=":material/download:",
@@ -507,7 +520,7 @@ def main():
     initialize_session_state()
 
     # Sidebar first so a topic click is known before the thread renders.
-    topic_question = render_sidebar(get_resume())
+    topic_question = render_sidebar(_resume_download())
     render_header()
 
     # chat_input is pinned to the bottom regardless of call order, so read it

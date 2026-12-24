@@ -41,9 +41,14 @@ def fixture_content(monkeypatch):
         content_store.SOUL_KEY: FIXTURE_ROOT / "soul.md",
         content_store.RESUME_KEY: FIXTURE_ROOT / "resume.md",
     })
+    monkeypatch.setattr(content_store, "LOCAL_ASSET_PATHS", {
+        content_store.RESUME_PDF_KEY: FIXTURE_ROOT / "resume.pdf",
+    })
     monkeypatch.setattr(content_store, "LOCAL_VAULT_DIR", FIXTURE_ROOT / "vault")
     content_store.load_content.cache_clear()
+    content_store.load_assets.cache_clear()
     chat.get_system_prompt.cache_clear()
     yield
     content_store.load_content.cache_clear()
+    content_store.load_assets.cache_clear()
     chat.get_system_prompt.cache_clear()

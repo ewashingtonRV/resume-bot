@@ -1,4 +1,4 @@
-"""Publish Remy's content (soul.md, resume.md, vault wiki) to S3.
+"""Publish Remy's content (soul.md, resume.md, resume.pdf, vault wiki) to S3.
 
 The deployed Streamlit app reads these at startup (see src/content_store.py).
 vault/sources/ and vault/log.md are never uploaded — they must not reach
@@ -25,6 +25,7 @@ from dotenv import load_dotenv
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from src.content_store import (  # noqa: E402
     DEFAULT_PREFIX,
+    LOCAL_ASSET_PATHS,
     LOCAL_PATHS,
     LOCAL_VAULT_DIR,
     VAULT_KEY_PREFIX,
@@ -32,11 +33,19 @@ from src.content_store import (  # noqa: E402
 
 EXCLUDED_VAULT_DIRS = {"sources"}
 EXCLUDED_VAULT_FILES = {"log.md"}
+CONTENT_TYPES = {
+    ".md": "text/markdown; charset=utf-8",
+    ".pdf": "application/pdf",
+}
 
 
 def collect_local_files() -> dict[str, Path]:
     """Logical key -> local path for everything that should be published."""
-    files = {key: path for key, path in LOCAL_PATHS.items() if path.is_file()}
+    files = {
+        key: path
+        for key, path in {**LOCAL_PATHS, **LOCAL_ASSET_PATHS}.items()
+        if path.is_file()
+    }
     for path in sorted(LOCAL_VAULT_DIR.rglob("*.md")):
         rel = path.relative_to(LOCAL_VAULT_DIR)
         if path.name in EXCLUDED_VAULT_FILES or EXCLUDED_VAULT_DIRS & set(rel.parts[:-1]):
@@ -70,7 +79,7 @@ def main() -> None:
                 Bucket=args.bucket,
                 Key=s3_key,
                 Body=path.read_bytes(),
-                ContentType="text/markdown; charset=utf-8",
+                ContentType=CONTENT_TYPES[path.suffix],
             )
         print(f"{'would upload' if args.dry_run else 'uploaded'} s3://{args.bucket}/{s3_key}")
 
@@ -79,7 +88,7 @@ def main() -> None:
         paginator = s3.get_paginator("list_objects_v2")
         for page in paginator.paginate(Bucket=args.bucket, Prefix=prefix):
             for obj in page.get("Contents", []):
-                if obj["Key"].endswith(".md") and obj["Key"] not in wanted:
+                if obj["Key"].endswith(tuple(CONTENT_TYPES)) and obj["Key"] not in wanted:
                     if not args.dry_run:
                         s3.delete_object(Bucket=args.bucket, Key=obj["Key"])
                     print(f"{'would delete' if args.dry_run else 'deleted'} s3://{args.bucket}/{obj['Key']}")
