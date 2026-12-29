@@ -13,8 +13,7 @@ with the thing itself — what was built, why it was built that way, what happen
 The test for any sentence: **could this sentence appear in anyone else's cover
 letter?** If yes, it is doing no work. "I'm passionate about applying AI to real
 business problems" fits ten thousand people. "I spent 30 hours in stakeholder
-interviews before writing a line of code, because the thing sales actually needed
-wasn't the thing they asked for" fits one.
+interviews before writing a line of code" fits me.
 
 ## Banned, carried over from soul.md
 
@@ -30,6 +29,21 @@ Sign-offs: *"Let me know if you need anything else!", "Hope this helps!"* — an
 Also avoid, specific to applications: "proven track record" as a standalone
 boast, "results-driven", "I thrive in fast-paced environments", "wear many
 hats", and any sentence whose subject is "my passion."
+
+## Sentence structure: lead with the subject
+
+Put the actor and the verb at the front of the sentence. Do not wind up with a
+clause before the point.
+
+- **No wh-clefts.** Never write "What [X] actually [verbed] was [Y]" or "What
+  matters here is..." Rewrite directly:
+  - Bad: "What my team actually changed was how five business functions work."
+  - Good: "My team changed how five business functions work."
+- **No "the thing X is" openers.** Same problem, different hat.
+- **Cut filler intensifiers.** Strike *actually, really, truly, simply, just,
+  literally* when they are only adding rhythm rather than correcting a false
+  assumption. If the sentence still means the same thing without *actually*,
+  delete it.
 
 ## Punctuation: the em dash problem
 
@@ -205,6 +219,12 @@ purpose:
    leaves the redundancy and adds fog. Delete it and let the surviving sentence
    carry the idea alone.
 
+5. **Cleft and filler sweep.** Scan the first four words of every sentence. If a
+   sentence starts with *What [subject]..., The thing..., There is/are...,* or
+   *It is/was [noun] that...*, rewrite it so the real subject acts in the first
+   three words. Cut any *actually* that is not directly contradicting a stated
+   expectation.
+
 **The closing paragraph is exempt.** It restates the match deliberately, because it
 is the last thing read. Run the pass over paragraphs 1 to 3 and leave the close
 alone.
@@ -218,7 +238,7 @@ still make sense if the first had never been written. If it would, it is probabl
 a restatement.
 
 **Topic sentences are the usual casualties.** A sentence that announces what the
-next sentence then demonstrates is almost always deletable. "What I have built is
+next sentence then demonstrates is almost always deletable. "I built
 the coding layer" followed by a sentence describing the coding layer in detail
 loses nothing when the first one goes.
 
@@ -252,7 +272,7 @@ directness rather than impersonating their voice.
 Research often surfaces a name — a hiring manager, a function head, a co-founder.
 Using it converts a letter from a broadcast into a message. "Dear Hiring Manager"
 is the fallback, not the default. Two guardrails: only use a name the research
-actually supports, and never infer who the hiring manager is from a job title or
+supports, and never infer who the hiring manager is from a job title or
 an email address. A letter addressed to the wrong person is worse than one
 addressed to no one.
 
