@@ -89,6 +89,62 @@ worse to a human than a clean one at 10pt.
   resume bot the candidate built, which demonstrates the work instead of
   describing it. Keep it.
 
+## Two tests before a figure goes in a bullet
+
+A number can be documented, correctly attributed, and genuinely his, and still be
+wrong for a résumé. Both of these have to pass.
+
+### Test 1: does it mean the right thing cold?
+
+A reader meets the figure with no setup and no chance to ask a follow-up. If it
+needs a sentence of explanation to land correctly, it is a talking point.
+
+- **"Judge cost per article cut 63%"** ([[outcomes/eosl-judge-cost-cut]]). The
+  point is that the evaluation gate made a cheaper model safe to adopt. Without
+  that, it reads as cost-cutting, and "judge cost per article" needs explaining
+  before it means anything. It is also a cost figure rather than a value figure:
+  nobody's outcome improved.
+- **"18 of 19 known contract totals matched exactly"**
+  ([[outcomes/pitch-extraction-validation]]). The interesting part is that the one
+  mismatch was a real pre-existing error the extraction surfaced. Without that, a
+  reader does the arithmetic, lands on 95%, and wonders about the failure.
+
+### Test 2: does every number have a noun attached in the same clause?
+
+A figure needs a referent the reader can see without reaching backwards. This one
+is easy to miss because the figure itself is fine — it is the construction that
+breaks.
+
+- **"the services behind it ran 452, 401 and 331 times in their first year"**
+  ([[outcomes/automango-2026-usage]]) failed on three counts: which services, what
+  counts as a run, and three numbers sharing one vague plural subject. Cut from
+  both a résumé bullet and a cover letter for that reason.
+- The same figures work once each is bound to its noun: *"the RFP extraction ran
+  452 times in its first year."*
+
+**The smell that predicts a test-2 failure: two or three figures in a list sharing
+one subject.** That is where it always happens, because compression drops the
+labels first and the numbers last, leaving the data and none of the meaning.
+
+### Why the figures that do work, work
+
+`+124% monthly recommendation revenue`, `8–10 people per RFP to about 4`,
+`80,000 articles coded`, `two-thirds automated` — none of these are self-evidently
+clearer than the ones above. Each one is bound to its noun **in the same clause**.
+That is the whole difference.
+
+### When a figure fails test 2, in order of preference
+
+1. **Label it.** One number with a referent, if there is room.
+2. **Cut to one.** *"The analytics agent ran 331 times in a partial first season."*
+   One labelled number beats three bare ones.
+3. **Move it to `interview-prep.md`.** If neither fits, it is a talking point, and
+   it is also a good Remy answer to a specific question.
+
+Neither test is about provenance — every figure named here is documented. These
+are judgments about what survives compression. `references/evidence-rules.md`
+handles whether a claim is true; this handles whether it still communicates.
+
 ## Pulling better bullets from the vault
 
 The resume's bullets are compressed to the point of losing specifics the vault

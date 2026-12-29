@@ -61,15 +61,38 @@ whether a role is really engineering or product), `first_published` and
 client-rendered careers page. Chasing that redirect chain costs three calls and
 lands exactly where you started.
 
+## Ashby: also an API, verified
+
+A URL shaped `jobs.ashbyhq.com/<org>/<uuid>` is Ashby, and its job-board API is
+public and needs no key:
+
+```
+https://api.ashbyhq.com/posting-api/job-board/<org>?includeCompensation=true
+```
+
+It returns every listed job on the board, so filter for the UUID from the URL
+against each job's `id`. Useful fields: `descriptionPlain` (already flattened, no
+HTML to strip), `title`, `location`, `workplaceType`, `isRemote`, `department`,
+`team`, `publishedAt`, `applyUrl`, and `compensation`.
+
+**The compensation block is the reason to prefer the API over the page.** It
+carries `compensationTierSummary` plus structured `components` with `minValue`
+and `maxValue`, which is how you can tell a real band from a single point — a
+posting advertising "$185K" may have min and max both set to 185000, and that
+changes the advice in `screener.md` from "pick a number" to "decide whether to
+accept this one."
+
+**What Ashby does not give you: the application form's questions.** Greenhouse
+does; Ashby does not. So `screener.md` for an Ashby role is anticipated rather
+than actual, and it should say so.
+
 ## Other systems
 
 Not verified in practice, so confirm before trusting — but worth one attempt
-before falling back to asking, because the payoff (structured body plus
-application questions) is the same:
+before falling back to asking:
 
 - **Lever** — `?lever-jobs=` or `jobs.lever.co/<company>/<id>`; a public posting
   API is documented to exist at `api.lever.co`.
-- **Ashby** — `jobs.ashbyhq.com/<company>/<id>`; has a public job-board API.
 - **Workday** — `*.myworkdayjobs.com`. A JSON endpoint exists but the path varies
   by tenant and is the least predictable of the group.
 
